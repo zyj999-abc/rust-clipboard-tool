@@ -97,13 +97,45 @@ impl History {
         self.entries.iter().filter(|entry| entry.pinned).count()
     }
 
+    pub fn merge(&mut self, imported: &History) -> (usize, usize) {
+        let mut added_ids = Vec::new();
+        let mut merged = 0;
+        for incoming in imported.entries() {
+            let Some(text) = clean_text(&incoming.text) else {
+                continue;
+            };
+            if let Some(existing) = self.entries.iter_mut().find(|entry| entry.text == text) {
+                existing.pinned |= incoming.pinned;
+                existing.updated_at = existing.updated_at.max(incoming.updated_at);
+                merged += 1;
+                continue;
+            }
+            let id = self.next_id;
+            self.next_id = self.next_id.saturating_add(1).max(1);
+            self.entries.push(ClipboardEntry {
+                id,
+                text,
+                pinned: incoming.pinned,
+                updated_at: incoming.updated_at,
+            });
+            added_ids.push(id);
+        }
+        self.sort();
+        self.enforce_limit();
+        let added = added_ids
+            .into_iter()
+            .filter(|id| self.entries.iter().any(|entry| entry.id == *id))
+            .count();
+        (added, merged)
+    }
+
     pub fn normalize(&mut self) {
-        self.entries.retain(|entry| !entry.text.trim().is_empty());
         for entry in &mut self.entries {
             if let Some(text) = clean_text(&entry.text) {
                 entry.text = text;
             }
         }
+        self.entries.retain(|entry| !entry.text.trim().is_empty());
         self.sort();
         self.enforce_limit();
         let max_id = self.entries.iter().map(|entry| entry.id).max().unwrap_or(0);
@@ -215,6 +247,31 @@ mod tests {
         assert_eq!(history.clear_unpinned(), 1);
         assert_eq!(history.entries().len(), 1);
         assert_eq!(history.entries()[0].text, "pinned");
+    }
+
+    #[test]
+    fn merge_adds_new_entries_and_combines_duplicates() {
+        let mut current = History::default();
+        current.record("shared", 10);
+        current.record("current", 20);
+        let shared_id = current.entries()[1].id;
+        current.toggle_pin(shared_id);
+
+        let mut imported = History::default();
+        imported.record("shared", 5);
+        imported.record("imported", 30);
+        let imported_id = imported.entries()[0].id;
+        imported.toggle_pin(imported_id);
+
+        assert_eq!(current.merge(&imported), (1, 1));
+        assert_eq!(current.entries().len(), 3);
+        let shared = current.entry(shared_id).unwrap();
+        assert!(shared.pinned);
+        assert_eq!(shared.updated_at, 10);
+        assert!(current
+            .entries()
+            .iter()
+            .any(|entry| entry.text == "imported" && entry.pinned));
     }
 
     #[test]

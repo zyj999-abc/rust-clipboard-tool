@@ -9,6 +9,10 @@ mod storage;
 mod app;
 #[cfg(windows)]
 mod clipboard;
+#[cfg(windows)]
+mod dialogs;
+#[cfg(windows)]
+mod startup;
 
 #[cfg(windows)]
 fn main() {
